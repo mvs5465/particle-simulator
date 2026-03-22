@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Big Bang Particle Simulator</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #000;
+            font-family: 'Courier New', monospace;
+            color: #fff;
+            overflow: hidden;
+        }
+
+        #canvas {
+            display: block;
+            background: #000;
+        }
+
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 20px;
+            border: 1px solid #444;
+            border-radius: 8px;
+            font-size: 14px;
+            line-height: 1.8;
+        }
+
+        .stat {
+            margin-bottom: 10px;
+        }
+
+        .label {
+            color: #888;
+        }
+
+        .value {
+            color: #0f0;
+            font-weight: bold;
+        }
+
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 15px;
+            border: 1px solid #444;
+            border-radius: 8px;
+            font-size: 12px;
+        }
+
+        button {
+            background: #0f0;
+            color: #000;
+            border: none;
+            padding: 8px 16px;
+            margin: 5px 5px 5px 0;
+            border-radius: 4px;
+            cursor: pointer;
+            font-family: 'Courier New', monospace;
+            font-weight: bold;
+        }
+
+        button:hover {
+            background: #0d0;
+        }
+
+        button:active {
+            background: #0a0;
+        }
+
+        .slider-group {
+            margin: 10px 0;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 5px;
+            color: #aaa;
+        }
+
+        input[type="range"] {
+            width: 150px;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+
+    <div id="ui">
+        <div class="stat">
+            <span class="label">Time:</span>
+            <span class="value" id="time">0.0s</span>
+        </div>
+        <div class="stat">
+            <span class="label">Particles:</span>
+            <span class="value" id="particles">0</span>
+        </div>
+        <div class="stat">
+            <span class="label">Avg Velocity:</span>
+            <span class="value" id="avgVel">0.0</span>
+        </div>
+        <div class="stat">
+            <span class="label">Max Speed:</span>
+            <span class="value" id="maxDist">0</span>
+        </div>
+    </div>
+
+    <div id="controls">
+        <button id="resetBtn">Reset</button>
+        <button id="pauseBtn">Pause</button>
+        <div class="slider-group">
+            <label>Speed: <span id="speedVal">10.0x</span></label>
+            <input type="range" id="speedSlider" min="0.1" max="150" step="0.1" value="10">
+        </div>
+        <div class="slider-group">
+            <label>Gravity: <span id="gravityVal">3.0x</span></label>
+            <input type="range" id="gravitySlider" min="0.1" max="1500" step="0.1" value="3">
+        </div>
+    </div>
+
+    <script>
+        // ============ UNIT TESTS ============
+        function runTests() {
+            console.log('Running unit tests...');
+            let passed = 0;
+            let failed = 0;
+
+            // Mock canvas for tests
+            const mockCanvas = { width: 1000, height: 1000 };
+
+            // Test 1: Periodic wrapping for positions
+            function testPositionWrapping() {
+                const particle = { x: 1050, y: -50 };
+                if (particle.x < 0) particle.x += mockCanvas.width;
+                if (particle.x >= mockCanvas.width) particle.x -= mockCanvas.width;
+                if (particle.y < 0) particle.y += mockCanvas.height;
+                if (particle.y >= mockCanvas.height) particle.y -= mockCanvas.height;
+
+                if (particle.x === 50 && particle.y === 950) {
+                    console.log('✓ Position wrapping works');
+                    passed++;
+                } else {
+                    console.log('✗ Position wrapping failed:', particle.x, particle.y);
+                    failed++;
+                }
+            }
+
+            // Test 2: Distance calculation with periodic boundary
+            function testPeriodicDistance() {
+                let dx = 950 - 50; // 900
+                let dy = 0;
+
+                // Apply periodic boundary wrapping
+                if (dx > mockCanvas.width / 2) dx -= mockCanvas.width;
+                if (dx < -mockCanvas.width / 2) dx += mockCanvas.width;
+                if (dy > mockCanvas.height / 2) dy -= mockCanvas.height;
+                if (dy < -mockCanvas.height / 2) dy += mockCanvas.height;
+
+                // Should wrap to -100 instead of 900
+                if (dx === -100 && dy === 0) {
+                    console.log('✓ Periodic distance calculation works');
+                    passed++;
+                } else {
+                    console.log('✗ Periodic distance failed: dx=' + dx + ' (expected -100)');
+                    failed++;
+                }
+            }
+
+            // Test 3: Opposite side should be close in periodic space
+            function testOppositeSidesAreClose() {
+                // Particle at x=10, another at x=990 should be 20 units apart (not 980)
+                let dx = 10 - 990;
+                if (dx > mockCanvas.width / 2) dx -= mockCanvas.width;
+                if (dx < -mockCanvas.width / 2) dx += mockCanvas.width;
+
+                const distance = Math.abs(dx);
+                if (distance === 20) {
+                    console.log('✓ Opposite sides are close:', distance);
+                    passed++;
+                } else {
+                    console.log('✗ Opposite sides distance failed: ' + distance + ' (expected 20)');
+                    failed++;
+                }
+            }
+
+            // Test 4: Same position should have distance 0
+            function testSamePosition() {
+                let dx = 500 - 500;
+                let dy = 500 - 500;
+
+                if (dx > mockCanvas.width / 2) dx -= mockCanvas.width;
+                if (dx < -mockCanvas.width / 2) dx += mockCanvas.width;
+                if (dy > mockCanvas.height / 2) dy -= mockCanvas.height;
+                if (dy < -mockCanvas.height / 2) dy += mockCanvas.height;
+
+                if (dx === 0 && dy === 0) {
+                    console.log('✓ Same position has zero distance');
+                    passed++;
+                } else {
+                    console.log('✗ Same position test failed');
+                    failed++;
+                }
+            }
+
+            // Test 5: Center should wrap correctly
+            function testCenterWrapping() {
+                let dx = 100 - 600;
+                let dy = 200 - 800;
+
+                if (dx > mockCanvas.width / 2) dx -= mockCanvas.width;
+                if (dx < -mockCanvas.width / 2) dx += mockCanvas.width;
+                if (dy > mockCanvas.height / 2) dy -= mockCanvas.height;
+                if (dy < -mockCanvas.height / 2) dy += mockCanvas.height;
+
+                // 100-600 = -500, which is > -500 so stays -500
+                // 200-800 = -600, which is < -500 so becomes -600 + 1000 = 400
+                if (dx === -500 && dy === 400) {
+                    console.log('✓ Center wrapping correct');
+                    passed++;
+                } else {
+                    console.log('✗ Center wrapping failed: dx=' + dx + ' dy=' + dy);
+                    failed++;
+                }
+            }
+
+            testPositionWrapping();
+            testPeriodicDistance();
+            testOppositeSidesAreClose();
+            testSamePosition();
+            testCenterWrapping();
+
+            console.log(`\nTests: ${passed} passed, ${failed} failed`);
+            return failed === 0;
+        }
+
+        runTests();
+        // ============ END TESTS ============
+
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        // Configuration
+        let config = {
+            particleCount: 10000,
+            initialSpread: 400,
+            gravityScale: 3.0,
+            timeScale: 10.0,
+            particleSize: 0.6,
+            dampening: 0.9995,
+            interactionRadius: 60,
+            initialBurstSpeed: 0,
+            initialVelocityJitter: 0,
+            angularMomentumBias: 0,
+            expansionDuration: 6,
+            initialExpansionScale: 0.04,
+        };
+
+        let particles = [];
+        let time = 0;
+        let paused = false;
+
+        class Particle {
+            constructor(x, y, vx, vy) {
+                this.x = x;
+                this.y = y;
+                this.vx = vx;
+                this.vy = vy;
+                this.mass = 1;
+            }
+
+            applyForce(fx, fy) {
+                this.vx += fx / this.mass;
+                this.vy += fy / this.mass;
+            }
+
+            update(dt) {
+                this.x += this.vx * dt;
+                this.y += this.vy * dt;
+
+                // Periodic boundary conditions (wrap around)
+                if (this.x < 0) this.x += canvas.width;
+                if (this.x >= canvas.width) this.x -= canvas.width;
+                if (this.y < 0) this.y += canvas.height;
+                if (this.y >= canvas.height) this.y -= canvas.height;
+
+                const damping = Math.pow(config.dampening, dt * 60);
+                this.vx *= damping;
+                this.vy *= damping;
+            }
+
+            draw(ctx, drawX = this.x, drawY = this.y) {
+                ctx.fillRect(drawX - config.particleSize / 2, drawY - config.particleSize / 2, config.particleSize, config.particleSize);
+            }
+        }
+
+        function initializeParticles() {
+            particles = [];
+            const center = { x: canvas.width / 2, y: canvas.height / 2 };
+            const spreadScale = Math.max(1, Math.sqrt(config.particleCount / 900));
+            const effectiveSpread = config.initialSpread * spreadScale;
+
+            for (let i = 0; i < config.particleCount; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const distance = Math.pow(Math.random(), 0.7) * effectiveSpread;
+                const spreadRatio = distance / effectiveSpread;
+                const tangentAngle = angle + Math.PI / 2;
+                const radialSpeed = config.initialBurstSpeed * (0.8 + 0.4 * spreadRatio) * (0.8 + Math.random() * 0.25);
+                const tangentialSpeed = config.angularMomentumBias * (0.2 + 0.8 * spreadRatio);
+                const randomVelocityAngle = Math.random() * Math.PI * 2;
+                const randomVelocityMagnitude = Math.random() * config.initialVelocityJitter;
+                const jitter = 6;
+
+                const x = ((center.x + Math.cos(angle) * distance + (Math.random() - 0.5) * jitter) % canvas.width + canvas.width) % canvas.width;
+                const y = ((center.y + Math.sin(angle) * distance + (Math.random() - 0.5) * jitter) % canvas.height + canvas.height) % canvas.height;
+                const vx = Math.cos(angle) * radialSpeed
+                    + Math.cos(tangentAngle) * tangentialSpeed
+                    + Math.cos(randomVelocityAngle) * randomVelocityMagnitude;
+                const vy = Math.sin(angle) * radialSpeed
+                    + Math.sin(tangentAngle) * tangentialSpeed
+                    + Math.sin(randomVelocityAngle) * randomVelocityMagnitude;
+
+                particles.push(new Particle(x, y, vx, vy));
+            }
+
+            time = 0;
+            paused = false;
+            document.getElementById('pauseBtn').textContent = 'Pause';
+        }
+
+        function getWrappedDelta(delta, size) {
+            if (delta > size / 2) return delta - size;
+            if (delta < -size / 2) return delta + size;
+            return delta;
+        }
+
+        function getExpansionScale() {
+            if (config.expansionDuration <= 0 || time >= config.expansionDuration) {
+                return 1;
+            }
+
+            const progress = Math.max(0, Math.min(time / config.expansionDuration, 1));
+            const easedProgress = 1 - Math.pow(1 - progress, 3);
+            return config.initialExpansionScale + (1 - config.initialExpansionScale) * easedProgress;
+        }
+
+        function buildSpatialGrid() {
+            const cellSize = config.interactionRadius;
+            const cellsX = Math.max(1, Math.ceil(canvas.width / cellSize));
+            const cellsY = Math.max(1, Math.ceil(canvas.height / cellSize));
+            const cells = Array.from({ length: cellsX * cellsY }, () => []);
+
+            for (let i = 0; i < particles.length; i++) {
+                const p = particles[i];
+                const cellX = Math.min(cellsX - 1, Math.floor(p.x / cellSize));
+                const cellY = Math.min(cellsY - 1, Math.floor(p.y / cellSize));
+                cells[cellY * cellsX + cellX].push(i);
+            }
+
+            return { cellSize, cellsX, cellsY, cells };
+        }
+
+        function calculateForces(dt) {
+            const G = 0.1 * config.gravityScale;
+            const softening = 50; // Prevent singularities
+            const maxInteractionDistSq = config.interactionRadius * config.interactionRadius;
+            const grid = buildSpatialGrid();
+            const neighborOffsets = [
+                [1, 0],
+                [0, 1],
+                [1, 1],
+                [-1, 1],
+            ];
+
+            function applyPair(p1, p2) {
+                const dx = getWrappedDelta(p2.x - p1.x, canvas.width);
+                const dy = getWrappedDelta(p2.y - p1.y, canvas.height);
+                const rawDistSq = dx * dx + dy * dy;
+
+                if (rawDistSq > maxInteractionDistSq || rawDistSq === 0) {
+                    return;
+                }
+
+                const distSq = rawDistSq + softening * softening;
+                const dist = Math.sqrt(distSq);
+                const force = G / distSq;
+                const fx = ((force * dx) / dist) * dt;
+                const fy = ((force * dy) / dist) * dt;
+
+                p1.vx += fx;
+                p1.vy += fy;
+                p2.vx -= fx;
+                p2.vy -= fy;
+            }
+
+            for (let cellY = 0; cellY < grid.cellsY; cellY++) {
+                for (let cellX = 0; cellX < grid.cellsX; cellX++) {
+                    const cellIndex = cellY * grid.cellsX + cellX;
+                    const cell = grid.cells[cellIndex];
+
+                    for (let i = 0; i < cell.length; i++) {
+                        const p1 = particles[cell[i]];
+                        for (let j = i + 1; j < cell.length; j++) {
+                            applyPair(p1, particles[cell[j]]);
+                        }
+                    }
+
+                    const neighborTargets = new Set();
+                    for (const [offsetX, offsetY] of neighborOffsets) {
+                        const neighborX = (cellX + offsetX + grid.cellsX) % grid.cellsX;
+                        const neighborY = (cellY + offsetY + grid.cellsY) % grid.cellsY;
+                        const neighborIndex = neighborY * grid.cellsX + neighborX;
+
+                        if (neighborIndex !== cellIndex) {
+                            neighborTargets.add(neighborIndex);
+                        }
+                    }
+
+                    for (const neighborIndex of neighborTargets) {
+                        const neighborCell = grid.cells[neighborIndex];
+                        for (let i = 0; i < cell.length; i++) {
+                            const p1 = particles[cell[i]];
+                            for (let j = 0; j < neighborCell.length; j++) {
+                                applyPair(p1, particles[neighborCell[j]]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        function update(dt) {
+            if (paused) return;
+
+            dt *= config.timeScale;
+            calculateForces(dt);
+
+            for (let p of particles) {
+                p.update(dt);
+            }
+
+            time += dt;
+        }
+
+        function draw() {
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#0f0';
+            const expansionScale = getExpansionScale();
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+
+            for (let p of particles) {
+                if (expansionScale === 1) {
+                    p.draw(ctx);
+                    continue;
+                }
+
+                const dx = getWrappedDelta(p.x - centerX, canvas.width);
+                const dy = getWrappedDelta(p.y - centerY, canvas.height);
+                const drawX = centerX + dx * expansionScale;
+                const drawY = centerY + dy * expansionScale;
+                p.draw(ctx, drawX, drawY);
+            }
+        }
+
+        function updateUI() {
+            document.getElementById('time').textContent = time.toFixed(1) + 's';
+            document.getElementById('particles').textContent = particles.length;
+
+            let avgVel = 0;
+            let maxDist = 0;
+
+            for (let p of particles) {
+                const vel = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+                avgVel += vel;
+                maxDist = Math.max(maxDist, vel);
+            }
+
+            avgVel /= particles.length;
+            document.getElementById('avgVel').textContent = avgVel.toFixed(2);
+            document.getElementById('maxDist').textContent = Math.round(maxDist);
+        }
+
+        let lastTime = performance.now();
+        function gameLoop() {
+            const now = performance.now();
+            const deltaTime = Math.min((now - lastTime) / 1000, 0.1); // Cap at 100ms
+            lastTime = now;
+
+            update(deltaTime);
+            draw();
+            updateUI();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Event listeners
+        document.getElementById('resetBtn').addEventListener('click', initializeParticles);
+
+        document.getElementById('pauseBtn').addEventListener('click', () => {
+            paused = !paused;
+            document.getElementById('pauseBtn').textContent = paused ? 'Resume' : 'Pause';
+        });
+
+        document.getElementById('speedSlider').addEventListener('input', (e) => {
+            config.timeScale = parseFloat(e.target.value);
+            document.getElementById('speedVal').textContent = config.timeScale.toFixed(1) + 'x';
+        });
+
+        document.getElementById('gravitySlider').addEventListener('input', (e) => {
+            config.gravityScale = parseFloat(e.target.value);
+            document.getElementById('gravityVal').textContent = config.gravityScale.toFixed(1) + 'x';
+        });
+
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+
+        // Start simulation
+        initializeParticles();
+        gameLoop();
+    </script>
+</body>
+</html>
